@@ -102,6 +102,7 @@ static void init(uint8_t *romdata, size_t rom_data_size) {
 
   // reset unlock
   unlock = false;
+  BoxEmu::get().unlocked(false);
 
   reset_frame_time();
 }
@@ -208,6 +209,7 @@ void run_sms_rom() {
   static bool last_x = false;
   if (state.x && !last_x) {
     unlock = !unlock;
+    BoxEmu::get().unlocked(unlock); // (the board stops pacing the game while unlocked)
   }
   last_x = state.x;
 
