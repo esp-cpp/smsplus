@@ -17,7 +17,7 @@ static constexpr size_t SMS_VISIBLE_HEIGHT = 192;
 static constexpr size_t GG_SCREEN_WIDTH = 160;
 static constexpr size_t GG_VISIBLE_HEIGHT = 144;
 
-static uint16_t palette[PALETTE_SIZE];
+static uint16_t palettes[2][PALETTE_SIZE]; // (each frame buffer's)
 
 static constexpr size_t SRAM_SIZE = 0x8000;
 static constexpr size_t RAM_SIZE = 0x2000;
@@ -32,7 +32,8 @@ static int frame_buffer_offset = 0;
 static int frame_buffer_size = 256*192;
 static bool is_gg = false;
 
-static int frame_counter = 0;
+static bool late = false;  // the last frame took longer than it is shown
+static bool drawn = false; // the last frame was drawn
 static uint16_t muteFrameCount = 0;
 static int frame_buffer_index = 0;
 
@@ -50,7 +51,7 @@ extern "C" void system_manage_sram(uint8 *sram, int slot, int mode) {
 
 void reset_sms() {
   system_reset();
-  frame_counter = 0;
+  late = drawn = false;
   muteFrameCount = 0;
 }
 
@@ -97,7 +98,7 @@ static void init(uint8_t *romdata, size_t rom_data_size) {
   system_init2();
   system_reset();
 
-  frame_counter = 0;
+  late = drawn = false;
   muteFrameCount = 0;
 
   // reset unlock
@@ -157,12 +158,17 @@ void run_sms_rom() {
   input.system |= state.start ? INPUT_START : 0;
   input.system |= state.select ? INPUT_PAUSE : 0;
 
-  // emulate the frame
-  if (0 || (frame_counter % 2) == 0) {
+  // emulate the frame: drawn if the display has room for it (only this pushes
+  // frames, so it still has when the frame is done), but no two in a row while
+  // the game is late
+  drawn = BoxEmu::get().frame_slot_free() && !(late && drawn);
+  if (drawn) {
     memset(bitmap.data, 0, frame_buffer_size);
     system_frame(0);
 
-    // copy the palette
+    // copy the palette (each buffer has its own: the display may still read the
+    // frame before)
+    uint16_t *palette = palettes[frame_buffer_index];
     render_copy_palette(palette);
     // flip the bytes in the palette
     for (int i = 0; i < PALETTE_SIZE; i++) {
@@ -182,8 +188,6 @@ void run_sms_rom() {
   } else {
     system_frame(1);
   }
-
-  ++frame_counter;
 
   // Process audio
   for (int x = 0; x < sms_snd->sample_count; x++) {
@@ -218,6 +222,7 @@ void run_sms_rom() {
   auto elapsed = end - start;
   update_frame_time(elapsed);
   static constexpr uint64_t max_frame_time = 1000000 / 60;
+  late = elapsed > max_frame_time;
   if (!unlock && elapsed < max_frame_time) {
     auto sleep_time = (max_frame_time - elapsed) / 1e3;
     std::this_thread::sleep_for(sleep_time * std::chrono::milliseconds(1));
@@ -262,6 +267,7 @@ std::span<uint8_t> get_sms_video_buffer() {
 
   // the last frame drawn is the one pushed (bitmap.data has moved on to the
   // other buffer): 8 bit indices into the palette, converted to RGB565
+  const uint16_t *palette = palettes[!frame_buffer_index];
   const uint8_t *frame_buffer = (!frame_buffer_index
       ? (uint8_t*)BoxEmu::get().frame_buffer1()
       : (uint8_t*)BoxEmu::get().frame_buffer0()) + frame_buffer_offset;
