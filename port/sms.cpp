@@ -160,8 +160,12 @@ void run_sms_rom() {
 
   // emulate the frame: drawn if the display has room for it (only this pushes
   // frames, so it still has when the frame is done), but no two in a row while
-  // the game is late
-  drawn = BoxEmu::get().frame_slot_free() && !(late && drawn);
+  // the game is late, and with the frame limit off no more than 60 a second
+  static int64_t drawn_at = 0;
+  drawn = BoxEmu::get().frame_slot_free() && !(late && drawn) && !(unlock && start - drawn_at < 1000000 / 60);
+  if (drawn) {
+    drawn_at = start;
+  }
   if (drawn) {
     memset(bitmap.data, 0, frame_buffer_size);
     system_frame(0);
